@@ -1,0 +1,134 @@
+clc;
+clear;
+
+filename = "file path/Lab3.xlsx"; % file location and name
+
+sheetNames = ["Case 1, 3-2", ...
+              "Case 2, 2-2", ...
+              "Case 3, 1-2", ...
+              "Case 4, 3-1", ...
+              "Case 5, 2-1", ...
+              "Case 6, 1-1"];
+
+sigmaLevel = 2;          % 2 for two-sigma, 3 for three-sigma
+maxPerColumn = 5;        % maximum outliers removed from each column
+
+% Final summary table for all deleted outliers
+OutlierSummary = table();
+
+for s = 1:length(sheetNames)
+
+    fprintf('\n====================================\n');
+    fprintf('Processing sheet: %s\n', sheetNames(s));
+    fprintf('====================================\n');
+
+    %% Import data
+    opts = spreadsheetImportOptions("NumVariables", 30);
+    opts.Sheet = sheetNames(s);
+    opts.DataRange = "A2:AD101";
+    opts.VariableNames = ["A","B","C","D","E","F","G","H","I","J","K","L","M","N","O","P","Q","R","S","T","U","V","W","X","Y","Z","AA","AB","AC","AD"];
+    opts.VariableTypes = repmat("double",1,30);
+
+    Temp = readtable(filename, opts, "UseExcel", false);
+
+    %% Extract needed columns
+    Sample_Number = Temp.A;
+    T1     = Temp.B;
+    T3     = Temp.D;
+    T4     = Temp.E;
+    T6     = Temp.G;      
+    % Flow_Hot  = Temp.M;
+    % Flow_Cold = Temp.O;
+
+
+    %% Derived columns
+    T_Hot  = T1 - T3;
+    T_Cold = T6 - T4;
+
+    % Build working table
+    WorkTable = table(Sample_Number, T_Hot, T_Cold);
+
+    % Remove missing rows before outlier checking
+    WorkTable = rmmissing(WorkTable);
+
+    columnNames = ["T_Hot", "T_Cold"];
+    
+    %% Check one column at a time
+    for c = 1:length(columnNames)
+
+        currentCol = columnNames(c);
+        fprintf('\nChecking column: %s\n', currentCol);
+
+        removalCount = 0;
+
+        while removalCount < maxPerColumn
+
+            X = WorkTable.(currentCol);
+
+            % if too few points remain, stop
+            if length(X) < 3
+                fprintf('Not enough data left in %s to continue.\n', currentCol);
+                break;
+            end
+
+            Xbar = mean(X);
+            S = std(X);
+
+            UpperLimit = Xbar + sigmaLevel * S;
+            LowerLimit = Xbar - sigmaLevel * S;
+
+            outlierMask = (X > UpperLimit) | (X < LowerLimit);
+
+            if ~any(outlierMask)
+                fprintf('No outlier found in %s on this pass.\n', currentCol);
+                break;
+            end
+
+            % If multiple outliers appear, remove the most extreme one only
+            deviation = abs(X - Xbar);
+            deviation(~outlierMask) = -inf;
+            [~, idxDelete] = max(deviation);
+
+            % Save row before deleting
+            deletedRecord = WorkTable(idxDelete, :);
+
+            fprintf('Deleted outlier from %s | Sample_Number = %d | Value = %.1f\n', ...
+                currentCol, deletedRecord.Sample_Number, deletedRecord.(currentCol));
+
+            % Add columns for summary
+            deletedRecord.TestedColumn = string(currentCol);
+            deletedRecord.SheetName = repmat(sheetNames(s), height(deletedRecord), 1);
+
+            % Reorder columns for summary
+            deletedRecord = movevars(deletedRecord, "SheetName", "Before", "Sample_Number");
+            deletedRecord = movevars(deletedRecord, "TestedColumn", "After", "Sample_Number");
+
+            % Append to final summary
+            OutlierSummary = [OutlierSummary; deletedRecord];
+
+            % Delete full row from working table
+            WorkTable(idxDelete, :) = [];
+
+            removalCount = removalCount + 1;
+        end
+    end
+end
+
+%% Add numbering column
+if ~isempty(OutlierSummary)
+    OutlierSummary = addvars(OutlierSummary, (1:height(OutlierSummary))', ...
+        'Before', "SheetName", 'NewVariableNames', "#");
+end
+
+%% Rename columns for nicer display
+OutlierSummary.Properties.VariableNames = ...
+    ["#", "SheetName", "OutlierRowNumber", "TestedColumn", ...
+     "T_Hot", "T_Cold"];
+
+%% Display final table
+disp(' ');
+disp('Final Outlier Summary Table:')
+
+%% Make a file for the results
+disp(OutlierSummary)
+writetable(OutlierSummary,"OutlierResultsQ.xlsx")
